@@ -1,8 +1,7 @@
 APP_NAME := Lumen
 VERSION ?= 1.0.0
-ARCH := $(shell uname -m)
+ARCHS ?= arm64 x86_64
 MACOS_MIN ?= 12.0
-TARGET := $(ARCH)-apple-macos$(MACOS_MIN)
 
 BUILD_DIR := .build
 APP_DIR := build/$(APP_NAME).app
@@ -11,16 +10,19 @@ PLIST := Resources/Info.plist
 ICON := Resources/AppIcon.icns
 
 SWIFTC ?= swiftc
-SWIFT_FLAGS := -O -target $(TARGET)
+SWIFT_FLAGS := -O
 FRAMEWORKS := -framework AppKit -framework CoreGraphics -framework CoreLocation -framework Carbon -framework UserNotifications
 
 .PHONY: all build icon test run package install clean
 
 all: build
 
-$(BUILD_DIR)/$(APP_NAME): $(SRC)
+$(BUILD_DIR)/$(APP_NAME)-%: $(SRC)
 	@mkdir -p $(BUILD_DIR)
-	$(SWIFTC) $(SWIFT_FLAGS) $(FRAMEWORKS) -o $@ $<
+	$(SWIFTC) $(SWIFT_FLAGS) -target $*-apple-macos$(MACOS_MIN) $(FRAMEWORKS) -o $@ $<
+
+$(BUILD_DIR)/$(APP_NAME): $(foreach arch,$(ARCHS),$(BUILD_DIR)/$(APP_NAME)-$(arch))
+	lipo -create $^ -output $@
 
 $(APP_DIR)/Contents/MacOS/$(APP_NAME): $(BUILD_DIR)/$(APP_NAME) $(PLIST) $(ICON)
 	@mkdir -p $(APP_DIR)/Contents/MacOS $(APP_DIR)/Contents/Resources

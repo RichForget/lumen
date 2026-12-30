@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build universal app
+        run: make build VERSION=${{ steps.version.outputs.version }}
+
+      - name: Self-test
+        run: make test VERSION=${{ steps.version.outputs.version }}
+
+      - name: Package
+        run: |
+          make package VERSION=${{ steps.version.outputs.version }}
+          cp "dist/Lumen-${{ steps.version.outputs.version }}.zip" dist/Lumen.zip
+
+      - name: Verify universal binary
+        run: lipo -info build/Lumen.app/Contents/MacOS/Lumen
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/Lumen.zip \
+            --title "Lumen ${GITHUB_REF_NAME#v}" \
+            --generate-notes

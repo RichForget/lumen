@@ -5,6 +5,13 @@ A small macOS menu-bar app for display color filters, blue-light reduction, and 
 ![platform](https://img.shields.io/badge/platform-macOS%2012%2B-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
+## Download
+
+[**Download Lumen.zip**](https://github.com/RichForget/lumen/releases/latest/download/Lumen.zip) — one universal build for Apple Silicon and Intel Macs, no build tools needed.
+
+1. Unzip `Lumen.zip` and move `Lumen.app` to `/Applications`.
+2. First launch: right-click `Lumen.app` → **Open** (the build is ad-hoc signed, not notarized).
+
 ## Features
 
 - **12 built-in presets**: Migraine Precision, FL-41, Green Band, Notch 480, Low Blue, Sunset, Warm Rose, Evening, Reading, Gaming, Eye Comfort, E-Paper
@@ -21,15 +28,15 @@ All filter state and settings stay local in `UserDefaults` (`com.lumen.filter`).
 
 ## Requirements
 
-- macOS 12 or later
-- Xcode Command Line Tools (or full Xcode) providing `swiftc` and `codesign`
+- To run: macOS 12 or later (Apple Silicon or Intel)
+- To build from source: Xcode Command Line Tools (or full Xcode) providing `swiftc`, `lipo`, and `codesign`
 
 ## Build and run
 
 ```sh
 git clone https://github.com/RichForget/lumen.git lumen
 cd lumen
-make build      # builds build/Lumen.app (ad-hoc signed)
+make build      # builds universal build/Lumen.app (arm64 + x86_64, ad-hoc signed)
 make test       # runs the self-test suite
 make run        # opens build/Lumen.app
 make install    # copies build/Lumen.app to /Applications
@@ -40,14 +47,15 @@ make package    # creates dist/Lumen-1.0.0.zip
 
 | Target | Description |
 | --- | --- |
-| `build` | Compile `Sources/Lumen/main.swift` and assemble `build/Lumen.app` |
+| `build` | Compile `Sources/Lumen/main.swift` for `arm64` + `x86_64` and assemble `build/Lumen.app` |
 | `test` | Run `--self-test` (math, presets, display gamma round-trip, popover UI) |
 | `run` | Build and open the app |
 | `package` | Build and zip the app for distribution |
 | `install` | Build and copy to `/Applications` |
+| `icon` | Regenerate `Resources/AppIcon.icns` from `scripts/make_icon.swift` |
 | `clean` | Remove `.build/`, `build/`, and `dist/` |
 
-The build is architecture-native (`uname -m`); set `MACOS_MIN=12.0` to override the deployment target.
+The build is universal by default. For a faster native-only build on your machine, run `make ARCHS=$(uname -m) build`. Set `MACOS_MIN=12.0` to override the deployment target.
 
 ## Self-test
 
