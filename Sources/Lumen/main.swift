@@ -446,6 +446,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, CLL
         registerHotkey()
         _ = scheduleTimer
         applyState()
+        // Launched by double-click: show the popover so something visibly opens.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.showPopover()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPopover()
+        return true
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -552,9 +561,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, CLL
                                            accessibilityDescription: effectiveOn ? "Lumen on" : "Lumen off")
     }
     @objc func togglePopover() {
-        guard let button = statusItem?.button, let popover = popover else { return }
+        guard let popover = popover else { return }
         if popover.isShown { popover.performClose(nil) }
-        else { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
+        else { showPopover() }
+    }
+    func showPopover() {
+        guard let button = statusItem?.button, let popover = popover else { return }
+        if !popover.isShown {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
     }
 
     func buildPopover() {

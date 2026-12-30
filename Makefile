@@ -8,12 +8,13 @@ BUILD_DIR := .build
 APP_DIR := build/$(APP_NAME).app
 SRC := Sources/$(APP_NAME)/main.swift
 PLIST := Resources/Info.plist
+ICON := Resources/AppIcon.icns
 
 SWIFTC ?= swiftc
 SWIFT_FLAGS := -O -target $(TARGET)
 FRAMEWORKS := -framework AppKit -framework CoreGraphics -framework CoreLocation -framework Carbon -framework UserNotifications
 
-.PHONY: all build test run package install clean
+.PHONY: all build icon test run package install clean
 
 all: build
 
@@ -21,11 +22,15 @@ $(BUILD_DIR)/$(APP_NAME): $(SRC)
 	@mkdir -p $(BUILD_DIR)
 	$(SWIFTC) $(SWIFT_FLAGS) $(FRAMEWORKS) -o $@ $<
 
-$(APP_DIR)/Contents/MacOS/$(APP_NAME): $(BUILD_DIR)/$(APP_NAME) $(PLIST)
+$(APP_DIR)/Contents/MacOS/$(APP_NAME): $(BUILD_DIR)/$(APP_NAME) $(PLIST) $(ICON)
 	@mkdir -p $(APP_DIR)/Contents/MacOS $(APP_DIR)/Contents/Resources
 	cp $(BUILD_DIR)/$(APP_NAME) $@
 	cp $(PLIST) $(APP_DIR)/Contents/Info.plist
-	codesign --force --sign - $(APP_DIR)
+	cp $(ICON) $(APP_DIR)/Contents/Resources/AppIcon.icns
+	codesign --force --deep --sign - $(APP_DIR)
+
+icon:
+	swift scripts/make_icon.swift
 
 build: $(APP_DIR)/Contents/MacOS/$(APP_NAME)
 
@@ -42,9 +47,8 @@ package: build
 	ditto -c -k --keepParent $(APP_DIR) dist/$(APP_NAME)-$(VERSION).zip
 
 install: build
-	@mkdir -p /Applications
 	@rm -rf /Applications/$(APP_NAME).app
-	cp -R $(APP_DIR) /Applications/$(APP_NAME).app
+	ditto $(APP_DIR) /Applications/$(APP_NAME).app
 
 clean:
 	rm -rf $(BUILD_DIR) build dist
