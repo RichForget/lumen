@@ -2,6 +2,10 @@
 
 A small macOS menu-bar app for display color filters, blue-light reduction, and migraine/light-sensitivity relief. Open source, no license checks, no trial, no network access.
 
+![Lumen demo switching presets from the menu bar](docs/demo.gif)
+
+[MP4 version](docs/demo.mp4)
+
 ![platform](https://img.shields.io/badge/platform-macOS%2012%2B-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
