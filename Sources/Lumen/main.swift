@@ -256,6 +256,12 @@ final class GammaEngine {
                   let r = channels["red"] as? [Double], let g = channels["green"] as? [Double], let b = channels["blue"] as? [Double],
                   r.count == g.count, g.count == b.count, !r.isEmpty else { continue }
             let count = r.count
+            // A crash-saved table could be truncated or corrupted. Only ever hand the
+            // display well-formed finite values in 0...1; anything else is discarded.
+            let valid = { (channel: [Double]) in
+                channel.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 }
+            }
+            guard valid(r), valid(g), valid(b) else { continue }
             let entry = (count: count, red: r.map { Float($0) }, green: g.map { Float($0) }, blue: b.map { Float($0) })
             originals[CGDirectDisplayID(disp)] = entry
             // Restore factory table left behind by a previous crash.
@@ -470,6 +476,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, CLL
     func applicationWillTerminate(_ notification: Notification) {
         engine.restore()
         keyboard.restore()
+        if let ref = hotKeyHandlerRef { RemoveEventHandler(ref) }
+        if let ref = hotKeyRef { UnregisterEventHotKey(ref) }
         if !suppressGrayscale { grayscale.set(false) }
     }
 
@@ -584,9 +592,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, CLL
     // MARK: Hotkey (Control+Shift+E)
 
     private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyHandlerRef: EventHandlerRef?
     func registerHotkey() {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: OSType(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), nil)
+        // The handler receives a raw pointer to self. self owns the delegate for
+        // the lifetime of the process and removes the handler in applicationWillTerminate,
+        // so the pointer is never dangling.
+        InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandlerRef)
         let hotKeyID = EventHotKeyID(signature: OSType(0x4C554D31), id: 1) // "LUM1"
         RegisterEventHotKey(UInt32(kVK_ANSI_E), UInt32(controlKey | shiftKey), hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
     }
@@ -975,7 +987,9 @@ func runSelfTests() -> Int {
     if let rep = vc.view.bitmapImageRepForCachingDisplay(in: vc.view.bounds) {
         vc.view.cacheDisplay(in: vc.view.bounds, to: rep)
         if let png = rep.representation(using: .png, properties: [:]) {
-            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lumen-popover-test.png")
+            // Unique name so a pre-planted symlink at a predictable path can't redirect the write.
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lumen-popover-test-\(UUID().uuidString).png")
             try? png.write(to: url)
             check(png.count > 5000, "popover render saved (\(png.count) bytes, \(url.path))")
             var samples: [Double] = []

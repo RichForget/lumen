@@ -12,22 +12,36 @@ jobs:
   release:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Resolve version
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          version="${TAG_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Refusing to release: tag '$TAG_NAME' is not of the form vX.Y.Z" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build universal app
-        run: make build VERSION=${{ steps.version.outputs.version }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make build VERSION="$VERSION"
 
       - name: Self-test
-        run: make test VERSION=${{ steps.version.outputs.version }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make test VERSION="$VERSION"
 
       - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          make package VERSION=${{ steps.version.outputs.version }}
-          cp "dist/Lumen-${{ steps.version.outputs.version }}.zip" dist/Lumen.zip
+          make package VERSION="$VERSION"
+          cp "dist/Lumen-$VERSION.zip" dist/Lumen.zip
 
       - name: Verify universal binary
         run: lipo -info build/Lumen.app/Contents/MacOS/Lumen
@@ -35,7 +49,9 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/Lumen.zip \
-            --title "Lumen ${GITHUB_REF_NAME#v}" \
+          gh release create "$TAG_NAME" dist/Lumen.zip \
+            --title "Lumen $VERSION" \
             --generate-notes
