@@ -615,11 +615,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, CLL
 
 // MARK: - Popover content
 
+/// AppKit exposes an NSSlider's *cell* as the accessibility element, so the label
+/// must be set on the cell or VoiceOver announces only "slider". The value is
+/// served from the view so it can be the formatted on-screen text ("75%").
+final class AccessibleSlider: NSSlider {
+    var axLabel = "" { didSet { cell?.setAccessibilityLabel(axLabel) } }
+    var axValue = "" { didSet { cell?.setAccessibilityValue(axValue) } }
+    override func accessibilityValue() -> Any? { axValue.isEmpty ? super.accessibilityValue() : axValue }
+}
+
+/// Preset button that exposes whether it is the active preset.
+final class PresetButton: NSButton {
+    var axSelected = false
+    override func accessibilityValue() -> Any? { axSelected ? "selected" : nil }
+}
+
 final class ContentViewController: NSViewController {
     let app: AppDelegate
     private var toggleButton: NSButton?
-    private var sliders: [String: NSSlider] = [:]
+    private var sliders: [String: AccessibleSlider] = [:]
     private var valueFields: [String: NSTextField] = [:]
+    private var presetButtons: [String: PresetButton] = [:]
 
     init(delegate: AppDelegate) { app = delegate; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -647,8 +663,9 @@ final class ContentViewController: NSViewController {
             let row = NSStackView()
             row.orientation = .horizontal; row.spacing = 6; row.distribution = .fillEqually
             for p in builtInPresets[chunk..<min(chunk + 4, builtInPresets.count)] {
-                let b = NSButton(title: p.name, target: self, action: #selector(presetButton(_:)))
+                let b = PresetButton(title: p.name, target: self, action: #selector(presetButton(_:)))
                 b.identifier = NSUserInterfaceItemIdentifier(rawValue: p.name)
+                presetButtons[p.name] = b
                 row.addArrangedSubview(b)
             }
             root.addArrangedSubview(row)
@@ -671,9 +688,14 @@ final class ContentViewController: NSViewController {
             valueField.font = .systemFont(ofSize: 12)
             valueField.alignment = .right
             valueField.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-            let slider = NSSlider(value: app.state.value(for: id), minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(sliderChanged(_:)))
+            let slider = AccessibleSlider(value: app.state.value(for: id), minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(sliderChanged(_:)))
             slider.identifier = NSUserInterfaceItemIdentifier(rawValue: id)
+            // NSSlider opts out of keyboard focus by default; a keyboard-only user
+            // could otherwise never reach it. Turn it on so Tab lands here.
+            slider.refusesFirstResponder = false
+            slider.axLabel = label
             valueField.stringValue = FilterState.format(id, slider.doubleValue)
+            slider.axValue = valueField.stringValue
             let header = NSStackView(views: [labelField, valueField])
             header.orientation = .horizontal; header.distribution = .fill
             let wrap = NSStackView(views: [header, slider])
@@ -707,11 +729,13 @@ final class ContentViewController: NSViewController {
         start.datePickerElements = NSDatePicker.ElementFlags(rawValue: 0x000c)
         start.dateValue = minutesToDate(app.scheduleStartMinutes)
         start.target = self; start.action = #selector(startChanged(_:))
+        start.setAccessibilityLabel("Schedule start time")
         let end = NSDatePicker()
         end.datePickerStyle = .textField
         end.datePickerElements = NSDatePicker.ElementFlags(rawValue: 0x000c)
         end.dateValue = minutesToDate(app.scheduleEndMinutes)
         end.target = self; end.action = #selector(endChanged(_:))
+        end.setAccessibilityLabel("Schedule end time")
         let times = NSStackView(views: [NSTextField(labelWithString: "From"), start, NSTextField(labelWithString: "to"), end])
         times.orientation = .horizontal; times.spacing = 6
         root.addArrangedSubview(times)
@@ -720,10 +744,24 @@ final class ContentViewController: NSViewController {
         breaks.addItems(withTitles: ["Break reminders: Off", "Every 20 min", "Every 30 min", "Every 60 min"])
         breaks.selectItem(at: app.breakIntervalMinutes == 20 ? 1 : app.breakIntervalMinutes == 30 ? 2 : app.breakIntervalMinutes == 60 ? 3 : 0)
         breaks.target = self; breaks.action = #selector(breaksChanged(_:))
+        breaks.setAccessibilityLabel("Break reminders")
         root.addArrangedSubview(breaks)
 
         let quit = NSButton(title: "Quit Lumen", target: self, action: #selector(quit(_:)))
         root.addArrangedSubview(quit)
+
+        // Explicit key-view loop in visual order. AppKit does not auto-compute one
+        // across nested stack views, which left every control after the first slider
+        // unreachable from the keyboard.
+        let sliderOrder = ["intensity", "dimming", "blackPoint", "contrast", "gamma", "temperature", "red", "green", "blue"]
+        var chain: [NSView] = [toggle]
+        chain += builtInPresets.compactMap { presetButtons[$0.name] }
+        chain += sliderOrder.compactMap { sliders[$0] }
+        chain += pauseRow.subviews
+        chain += [sched, mode, start, end, breaks, quit]
+        for (a, b) in zip(chain, chain.dropFirst()) { a.nextKeyView = b }
+        chain.last?.nextKeyView = toggle   // wrap inside the popover
+        view.window?.initialFirstResponder = toggle
 
         refresh()
     }
@@ -742,15 +780,23 @@ final class ContentViewController: NSViewController {
         for (id, slider) in sliders {
             let v = app.state.value(for: id)
             slider.doubleValue = v
-            valueFields[id]?.stringValue = FilterState.format(id, v)
+            let text = FilterState.format(id, v)
+            valueFields[id]?.stringValue = text
+            slider.axValue = text
+        }
+        // Expose which preset is active; otherwise the only indicator is icon colour.
+        for (name, b) in presetButtons {
+            b.axSelected = on && app.state.presetName == name
         }
     }
 
-    @objc func sliderChanged(_ s: NSSlider) {
+    @objc func sliderChanged(_ s: AccessibleSlider) {
         guard let id = s.identifier?.rawValue else { return }
         var st = app.state
         st.setValue(s.doubleValue, for: id)
-        valueFields[id]?.stringValue = FilterState.format(id, s.doubleValue)
+        let text = FilterState.format(id, s.doubleValue)
+        valueFields[id]?.stringValue = text
+        s.axValue = text
         app.setState(st)
     }
     @objc func toggleButton(_ b: NSButton) { app.toggleFilter(); refresh() }
@@ -758,6 +804,7 @@ final class ContentViewController: NSViewController {
         guard let name = b.identifier?.rawValue, let p = builtInPresets.first(where: { $0.name == name }) else { return }
         var st = p.state; st.enabled = true; st.presetName = name
         app.setState(st)
+        refresh()
     }
     @objc func pauseButton(_ b: NSButton) {
         guard let m = Double(b.identifier?.rawValue ?? "") else { return }
