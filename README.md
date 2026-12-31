@@ -1,6 +1,6 @@
 # Lumen
 
-A small macOS menu-bar app for display color filters, blue-light reduction, and migraine/light-sensitivity relief. Open source, no license checks, no trial, no network access.
+A free macOS menu-bar app for people with migraines and light sensitivity. Twelve display filters, from gentle blue-light reduction to FL-41 and narrow-band blue notches, in your menu bar. Open source, no license checks, no trial, no network access.
 
 ![Lumen demo switching presets from the menu bar](docs/demo.gif)
 
@@ -44,7 +44,7 @@ make build      # builds universal build/Lumen.app (arm64 + x86_64, ad-hoc signe
 make test       # runs the self-test suite
 make run        # opens build/Lumen.app
 make install    # copies build/Lumen.app to /Applications
-make package    # creates dist/Lumen-1.0.0.zip
+make package    # creates dist/Lumen-<version>.zip
 ```
 
 `make` targets:
@@ -103,6 +103,10 @@ rm -rf /Applications/Lumen.app
 rm -rf "$HOME/Library/Application Support/Lumen"
 defaults delete com.lumen.filter
 ```
+
+## Support
+
+If Lumen helps you, a star helps others find it. Issues and pull requests are welcome.
 
 ## License
 
