@@ -31,7 +31,7 @@ Lumen is a native Qt 6 application (tray icon + popover), with no Swift or Xcode
 
 ### Install a release
 
-Download `Lumen-linux-<arch>.tar.gz` from the [latest release](https://github.com/RichForget/lumen/releases/latest) and extract it:
+Prebuilt Linux release tarballs are published for `x86_64` and `aarch64`. Download `Lumen-linux-<arch>.tar.gz` from the [latest release](https://github.com/RichForget/lumen/releases/latest) and extract it:
 
 ```sh
 sudo tar -C / --no-same-owner --no-overwrite-dir -xzf Lumen-linux-$(uname -m).tar.gz
