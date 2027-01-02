@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.lumen.filter</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Lumen</name>
+  <summary>Display filters for migraine and light sensitivity</summary>
+  <description>
+    <p>
+      Lumen is a menu-bar/tray display filter for people with migraines and light
+      sensitivity. Twelve presets, from gentle blue-light reduction to FL-41 and
+      narrow-band blue notches, can be tuned with intensity, dimming, black point,
+      contrast, gamma, colour temperature, and per-channel controls.
+    </p>
+    <p>
+      It includes an automatic schedule (fixed hours or sunset to sunrise), a
+      global hotkey, pause timers, break reminders, E-Paper grayscale, and
+      keyboard backlight dimming. No licence checks, no trial, no network access.
+    </p>
+  </description>
+  <launchable type="desktop-id">lumen.desktop</launchable>
+  <provides>
+    <binary>Lumen</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <url type="homepage">https://github.com/RichForget/lumen</url>
+  <url type="bugtracker">https://github.com/RichForget/lumen/issues</url>
+  <releases>
+    <release version="1.0.0" date="2027-01-01"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

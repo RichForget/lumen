@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Lumen">
+  <defs>
+    <linearGradient id="lumenSun" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd166"/>
+      <stop offset="0.55" stop-color="#ff8c42"/>
+      <stop offset="1" stop-color="#d94f70"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#lumenSun)" stroke-linecap="round">
+    <g stroke-width="6">
+      <path d="M64 14v12"/>
+      <path d="M64 102v12"/>
+      <path d="M14 64h12"/>
+      <path d="M102 64h12"/>
+      <path d="M28.6 28.6l8.5 8.5"/>
+      <path d="M90.9 90.9l8.5 8.5"/>
+      <path d="M99.4 28.6l-8.5 8.5"/>
+      <path d="M37.1 90.9l-8.5 8.5"/>
+    </g>
+    <circle cx="64" cy="64" r="26" stroke-width="8" fill="url(#lumenSun)" fill-opacity="0.22"/>
+    <path d="M30 64c0-18.8 15.2-34 34-34s34 15.2 34 34" stroke-width="8" fill="url(#lumenSun)" fill-opacity="0.34"/>
+    <path d="M24 86h80" stroke-width="8"/>
+  </g>
+</svg>

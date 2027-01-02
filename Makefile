@@ -1,11 +1,15 @@
 APP_NAME := Lumen
 VERSION ?= 1.0.0
+UNAME_S := $(shell uname -s)
+
+ifeq ($(UNAME_S),Darwin)
+
 ARCHS ?= arm64 x86_64
 MACOS_MIN ?= 12.0
 
 BUILD_DIR := .build
 APP_DIR := build/$(APP_NAME).app
-SRC := Sources/$(APP_NAME)/main.swift
+SRC := Sources/Lumen/main.swift
 PLIST := Resources/Info.plist
 ICON := Resources/AppIcon.icns
 
@@ -54,3 +58,49 @@ install: build
 
 clean:
 	rm -rf $(BUILD_DIR) build dist
+
+else
+
+# Linux / BSD-style Unix build using Qt 6 and CMake.
+PREFIX ?= /usr/local
+BUILD_DIR ?= .build/linux
+CMAKE_BUILD_TYPE ?= Release
+CMAKE ?= cmake
+NPROC ?= $(shell nproc 2>/dev/null || echo 2)
+LUMEN_BIN := $(BUILD_DIR)/$(APP_NAME)
+PACKAGE_STAGE := build/linux/package
+PACKAGE_BUILD_DIR := build/linux/portable-build
+PACKAGE_CMAKE_FLAGS ?= -DLUMEN_USE_LAYERSHELLQT=OFF
+PACKAGE_ARCH := $(shell uname -m)
+
+.PHONY: all build test run package install clean
+
+all: build
+
+build:
+	$(CMAKE) -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DLUMEN_VERSION=$(VERSION)
+	$(CMAKE) --build $(BUILD_DIR) -j$(NPROC)
+
+test: build
+	$(LUMEN_BIN) --self-test
+
+run: build
+	$(LUMEN_BIN)
+
+package:
+	@rm -rf $(PACKAGE_STAGE) $(PACKAGE_BUILD_DIR)
+	$(CMAKE) -S . -B $(PACKAGE_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DLUMEN_VERSION=$(VERSION) $(PACKAGE_CMAKE_FLAGS)
+	$(CMAKE) --build $(PACKAGE_BUILD_DIR) -j$(NPROC)
+	$(CMAKE) --install $(PACKAGE_BUILD_DIR) --prefix $(abspath $(PACKAGE_STAGE))/usr --strip
+	@mkdir -p dist
+	tar -C $(PACKAGE_STAGE) -czf dist/$(APP_NAME)-$(VERSION)-linux-$(PACKAGE_ARCH).tar.gz usr
+	@echo "Created dist/$(APP_NAME)-$(VERSION)-linux-$(PACKAGE_ARCH).tar.gz"
+
+install: build
+	$(CMAKE) --install $(BUILD_DIR) --prefix $(PREFIX) --strip
+	@echo "Installed to $(PREFIX) (set PREFIX=$$HOME/.local for a per-user install)"
+
+clean:
+	rm -rf $(BUILD_DIR) build dist
+
+endif
