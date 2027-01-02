@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Lumen
+GenericName=Display Filter
+Comment=Display filters for migraine and light sensitivity
+Exec=Lumen
+Icon=lumen
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=blue light;migraine;night light;color temperature;screen filter;gamma;FL-41;
+StartupNotify=false
+StartupWMClass=Lumen
+X-GNOME-UsesNotifications=true
