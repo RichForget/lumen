@@ -38,6 +38,10 @@ public:
     virtual bool restore(QString *error = nullptr) = 0;
     virtual void flushEvents() {}
     virtual bool handlesGrayscale() const { return false; }
+    // Increments when the backend observes a topology or control change that
+    // requires re-applying the current filter (Wayland hotplug or revoked
+    // gamma control, for example).
+    virtual quint64 configurationRevision() const { return 0; }
 
     // Optional replacement backend when apply() fails because the compositor
     // advertises a protocol it cannot satisfy (Hyprland screen_shader fallback).

@@ -127,6 +127,19 @@ bool GrayscaleController::setHyprland(bool on, QString *error)
 {
     if (!on) {
         if (m_active != Active::Hyprland) return true;
+        bool currentWasSet = false;
+        QString current;
+        QString readError;
+        if (!hyprland::currentShader(currentWasSet, current, &readError)) {
+            if (error) *error = QStringLiteral("could not query decoration:screen_shader before restore: %1").arg(readError);
+            return false;
+        }
+        // Leave a shader the user selected (for example with hyprshade) alone.
+        if (!currentWasSet || !hyprland::isLumenShaderPath(m_dataDir, current)) {
+            QFile::remove(m_statePath);
+            m_active = Active::None;
+            return true;
+        }
         QString original;
         const bool validState = readState(m_statePath, original);
         if (!validState) original.clear();
@@ -189,11 +202,14 @@ GrayscaleController::KWinResult GrayscaleController::setKWin(bool on)
 {
     const QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) return KWinResult::Unavailable;
-    auto callBool = [&](const QString &method, const QString &argument, bool &result) -> bool {
+    auto callEffects = [&](const QString &method, const QString &argument) {
         QDBusMessage message = QDBusMessage::createMethodCall(
             QStringLiteral("org.kde.KWin"), QStringLiteral("/Effects"), QStringLiteral("org.kde.kwin.Effects"), method);
         message << argument;
-        const QDBusMessage reply = bus.call(message, QDBus::Block, 1500);
+        return bus.call(message, QDBus::Block, 1500);
+    };
+    auto callBool = [&](const QString &method, const QString &argument, bool &result) -> bool {
+        const QDBusMessage reply = callEffects(method, argument);
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) return false;
         result = reply.arguments().constFirst().toBool();
         return true;
@@ -204,8 +220,9 @@ GrayscaleController::KWinResult GrayscaleController::setKWin(bool on)
             m_active = Active::None;
             return KWinResult::AlreadyLoaded;
         }
-        bool unloaded = false;
-        const bool ok = callBool(QStringLiteral("unloadEffect"), QStringLiteral("grayscale"), unloaded);
+        // org.kde.kwin.Effects.unloadEffect returns void, not bool.
+        const QDBusMessage reply = callEffects(QStringLiteral("unloadEffect"), QStringLiteral("grayscale"));
+        const bool ok = reply.type() == QDBusMessage::ReplyMessage;
         m_active = Active::None;
         return ok ? KWinResult::Loaded : KWinResult::Failed;
     }
@@ -238,15 +255,22 @@ bool GrayscaleController::set(bool on, QString *error)
         if (desktop.contains(QStringLiteral("KDE"))) {
             const KWinResult result = setKWin(true);
             if (result == KWinResult::Loaded || result == KWinResult::AlreadyLoaded) return true;
-            if (result == KWinResult::Failed && error) {
-                *error = QStringLiteral("KWin refused to load its grayscale effect");
+            if (result == KWinResult::Failed) {
+                if (error) *error = QStringLiteral("KWin refused to load its grayscale effect");
+                return false;
             }
         }
         if (error) *error = QStringLiteral("system grayscale is not available on this desktop (E-Paper still applies its neutral transfer table)");
         return false;
     }
     if (m_active == Active::Hyprland) return setHyprland(false, error);
-    if (m_active == Active::KWin) setKWin(false);
+    if (m_active == Active::KWin) {
+        const KWinResult result = setKWin(false);
+        if (result == KWinResult::Failed) {
+            if (error) *error = QStringLiteral("KWin refused to unload its grayscale effect");
+            return false;
+        }
+    }
     return true;
 }
 

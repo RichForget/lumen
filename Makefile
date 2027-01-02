@@ -91,9 +91,10 @@ package:
 	@rm -rf $(PACKAGE_STAGE) $(PACKAGE_BUILD_DIR)
 	$(CMAKE) -S . -B $(PACKAGE_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DLUMEN_VERSION=$(VERSION) $(PACKAGE_CMAKE_FLAGS)
 	$(CMAKE) --build $(PACKAGE_BUILD_DIR) -j$(NPROC)
-	$(CMAKE) --install $(PACKAGE_BUILD_DIR) --prefix $(abspath $(PACKAGE_STAGE))/usr --strip
+	$(CMAKE) --install $(PACKAGE_BUILD_DIR) --prefix $(abspath $(PACKAGE_STAGE))/usr/local --strip
 	@mkdir -p dist
-	tar -C $(PACKAGE_STAGE) -czf dist/$(APP_NAME)-$(VERSION)-linux-$(PACKAGE_ARCH).tar.gz usr
+	tar --owner=0 --group=0 --numeric-owner -C $(PACKAGE_STAGE) \
+		-czf dist/$(APP_NAME)-$(VERSION)-linux-$(PACKAGE_ARCH).tar.gz usr
 	@echo "Created dist/$(APP_NAME)-$(VERSION)-linux-$(PACKAGE_ARCH).tar.gz"
 
 install: build

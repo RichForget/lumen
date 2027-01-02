@@ -16,11 +16,14 @@ const QString kManagerInterface = QStringLiteral("org.freedesktop.GeoClue2.Manag
 const QString kClientInterface = QStringLiteral("org.freedesktop.GeoClue2.Client");
 const QString kLocationInterface = QStringLiteral("org.freedesktop.GeoClue2.Location");
 const QString kPropertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+// GClueAccuracyLevel::CITY = 4 (COUNTRY = 1, STREET = 8). GeoClue2 is a
+// system-bus service; the session bus never owns org.freedesktop.GeoClue2.
+constexpr uint kCityAccuracyLevel = 4;
 } // namespace
 
 GeoClueLocation::GeoClueLocation(QObject *parent)
     : QObject(parent)
-    , m_bus(QDBusConnection::sessionBus())
+    , m_bus(QDBusConnection::systemBus())
 {
 }
 
@@ -36,7 +39,7 @@ void GeoClueLocation::request()
 {
     if (m_requesting) return;
     if (!m_bus.isConnected()) {
-        emit failed(QStringLiteral("no D-Bus session bus for GeoClue"));
+        emit failed(QStringLiteral("no D-Bus system bus for GeoClue"));
         return;
     }
     m_requesting = true;
@@ -70,7 +73,7 @@ void GeoClueLocation::onClientReply(QDBusPendingCallWatcher *watcher)
         fail(QStringLiteral("GeoClue rejected the DesktopId property"));
         return;
     }
-    if (!setClientProperty(QStringLiteral("RequestedAccuracyLevel"), 2u)) {
+    if (!setClientProperty(QStringLiteral("RequestedAccuracyLevel"), kCityAccuracyLevel)) {
         fail(QStringLiteral("GeoClue rejected the accuracy property"));
         return;
     }

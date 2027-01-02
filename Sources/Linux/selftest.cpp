@@ -4,6 +4,7 @@
 #include "display_backend.h"
 #include "display_hyprland.h"
 #include "filter_core.h"
+#include "global_hotkey.h"
 #include "grayscale_controller.h"
 #include "hyprland_shader.h"
 #include "keyboard_dimmer.h"
@@ -30,6 +31,7 @@
 #include <QLabel>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMetaObject>
 #include <QPalette>
 #include <QPushButton>
 #include <QSettings>
@@ -221,6 +223,10 @@ int runSelfTests()
     check(parsed && *parsed == roundTrip, QStringLiteral("FilterState JSON round-trips every field"));
     const auto defaults = FilterState::fromJson(QJsonObject{});
     check(defaults && *defaults == FilterState(), QStringLiteral("FilterState JSON missing fields fall back to defaults"));
+    const QVariantMap portalProperties = portalToggleShortcutProperties();
+    check(portalProperties.value(QStringLiteral("preferred_trigger")).toString() == QLatin1String("CTRL+SHIFT+e")
+              && !portalProperties.value(QStringLiteral("description")).toString().isEmpty(),
+          QStringLiteral("GlobalShortcuts portal properties request the Control+Shift+E preferred trigger"));
     QJsonObject corrupt = serialized;
     corrupt.insert(QStringLiteral("intensity"), QStringLiteral("not-a-number"));
     corrupt.insert(QStringLiteral("enabled"), 7);
@@ -254,6 +260,23 @@ int runSelfTests()
                    solstice.sunset ? solstice.sunset->toString(Qt::ISODate) : QStringLiteral("none")));
     const SolarTimes polar = solarTimes(78.0, 15.0, QDate(2027, 6, 21), QTimeZone::utc());
     check(!polar.sunset && !polar.sunrise, QStringLiteral("solarTimes returns no sunset/sunrise during polar day"));
+    const QDate summerDate(2027, 6, 20);
+    const SolarTimes newYork = solarTimes(40.7128, -74.0060, summerDate, QTimeZone(-4 * 3600));
+    check(newYork.sunrise && newYork.sunset && newYork.sunrise->date() == summerDate
+              && newYork.sunset->date() == summerDate && newYork.sunrise->time().hour() <= 7
+              && newYork.sunset->time().hour() >= 18 && *newYork.sunrise < *newYork.sunset
+              && newYork.sunset->toUTC().date() == summerDate.addDays(1),
+          QStringLiteral("solarTimes keeps New York summer events on the local date (%1 / %2)")
+              .arg(newYork.sunrise ? newYork.sunrise->toString(Qt::ISODate) : QStringLiteral("none"),
+                   newYork.sunset ? newYork.sunset->toString(Qt::ISODate) : QStringLiteral("none")));
+    const SolarTimes tokyo = solarTimes(35.6762, 139.6503, summerDate, QTimeZone(9 * 3600));
+    check(tokyo.sunrise && tokyo.sunset && tokyo.sunrise->date() == summerDate
+              && tokyo.sunset->date() == summerDate && tokyo.sunrise->time().hour() <= 6
+              && tokyo.sunset->time().hour() >= 18 && *tokyo.sunrise < *tokyo.sunset
+              && tokyo.sunrise->toUTC().date() == summerDate.addDays(-1),
+          QStringLiteral("solarTimes keeps Tokyo sunrise across UTC midnight on the local date (%1 / %2)")
+              .arg(tokyo.sunrise ? tokyo.sunrise->toString(Qt::ISODate) : QStringLiteral("none"),
+                   tokyo.sunset ? tokyo.sunset->toString(Qt::ISODate) : QStringLiteral("none")));
 
     // MARK: OriginalStore validation
     {
@@ -441,6 +464,42 @@ int runSelfTests()
         }
     }
 
+    // MARK: Sunset schedule in a western timezone, preset override, and next boundary
+    {
+        setTestDirs(temp.path(), QStringLiteral("controller-sunset"));
+        const QTimeZone nyZone(-4 * 3600);
+        const QDate summerDate(2027, 6, 20);
+        QDateTime now(summerDate, QTime(12, 0), nyZone);
+        AppController controller(true);
+        controller.setClockForTest([&now] { return now; });
+        controller.setScheduleMode(QStringLiteral("sunset"));
+        controller.setScheduleStartMinutes(19 * 60);
+        controller.setScheduleEndMinutes(7 * 60);
+        controller.setScheduleEnabled(true);
+        QMetaObject::invokeMethod(&controller, "onLocationChanged", Qt::DirectConnection,
+                                  Q_ARG(double, 40.7128), Q_ARG(double, -74.0060));
+
+        check(!controller.effectiveOn(),
+              QStringLiteral("sunset schedule is off at New York local noon"));
+        now = QDateTime(summerDate, QTime(23, 0), nyZone);
+        check(controller.effectiveOn(),
+              QStringLiteral("sunset schedule is on after New York local sunset"));
+        now = QDateTime(summerDate.addDays(1), QTime(3, 0), nyZone);
+        check(controller.effectiveOn(),
+              QStringLiteral("sunset schedule is still on before the next local sunrise"));
+
+        // Clicking a preset while the schedule is off must turn the filter on
+        // immediately, and its override must expire at the next solar boundary
+        // (the hidden custom 19:00 boundary must not cut it short).
+        now = QDateTime(summerDate, QTime(12, 0), nyZone);
+        controller.applyPreset(QStringLiteral("Evening"));
+        check(controller.effectiveOn(),
+              QStringLiteral("clicking a preset during scheduled-off hours turns the filter on immediately"));
+        now = QDateTime(summerDate, QTime(20, 0), nyZone);
+        check(controller.effectiveOn(),
+              QStringLiteral("sunset-schedule preset override lasts until the solar boundary, not hidden custom times"));
+    }
+
     // MARK: Omarchy theme (palette, shell surface tokens, live reload, rounding)
     {
         auto waitFor = [](const std::function<bool()> &predicate, int timeoutMs = 1500) {
@@ -612,6 +671,9 @@ int runSelfTests()
         writeTextFile(script, QStringLiteral(R"SH(#!/bin/sh
 STATE="${FAKE_HYPR_STATE:?}"
 MODE="${FAKE_HYPR_MODE:-eval}"
+if [ -n "${FAKE_HYPR_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$FAKE_HYPR_LOG"
+fi
 case "$1" in
   -j)
     if [ "$3" != "decoration:screen_shader" ]; then
@@ -675,6 +737,14 @@ esac
         const QByteArray oldMode = qgetenv("FAKE_HYPR_MODE");
         const bool hadSignature = qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE");
         const QByteArray oldSignature = qgetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        const QByteArray oldWayland = qgetenv("WAYLAND_DISPLAY");
+        const bool hadWayland = qEnvironmentVariableIsSet("WAYLAND_DISPLAY");
+        const QByteArray oldSessionType = qgetenv("XDG_SESSION_TYPE");
+        const bool hadSessionType = qEnvironmentVariableIsSet("XDG_SESSION_TYPE");
+        const QByteArray oldDisplay = qgetenv("DISPLAY");
+        const bool hadDisplay = qEnvironmentVariableIsSet("DISPLAY");
+        const QByteArray oldLog = qgetenv("FAKE_HYPR_LOG");
+        const bool hadLog = qEnvironmentVariableIsSet("FAKE_HYPR_LOG");
         qputenv("PATH", QDir(hyprDir).filePath(QStringLiteral("bin")).toUtf8() + ":" + oldPath);
         qputenv("HYPRLAND_INSTANCE_SIGNATURE", QByteArray("lumen-selftest"));
         qputenv("FAKE_HYPR_STATE", fakeState.toUtf8());
@@ -754,6 +824,16 @@ esac
                       && !QFileInfo::exists(savedState) && QDir(shaderDir).entryList(QDir::Files).isEmpty(),
                   QStringLiteral("restore puts back the previous screen shader and removes Lumen files"));
 
+            // A user switching shaders while Lumen is active must not be overwritten on restore.
+            writeTextFile(fakeState, QStringLiteral("/tmp/user-original.glsl"));
+            check(backend.apply(table, &applyError, false),
+                  QStringLiteral("HyprlandShaderBackend re-applies before the user-shader restore check (%1)").arg(applyError));
+            writeTextFile(fakeState, QStringLiteral("/tmp/user-switched.glsl"));
+            check(backend.restore(&applyError) && hyprland::currentShader(wasSet, current) && wasSet
+                      && current == QLatin1String("/tmp/user-switched.glsl")
+                      && !QFileInfo::exists(savedState) && QDir(shaderDir).entryList(QDir::Files).isEmpty(),
+                  QStringLiteral("restore leaves a user shader selected while Lumen was active untouched (%1)").arg(applyError));
+
             // Crash recovery: a saved state + Lumen shader currently active.
             ensureDirectory(shaderDir);
             const QString crashShader = QDir(shaderDir).filePath(QStringLiteral("lumen-filter-crash.glsl"));
@@ -776,6 +856,55 @@ esac
             check(grayscale.set(false, &grayscaleError) && !grayscale.isActive()
                       && hyprland::currentShader(wasSet, current) && !wasSet,
                   QStringLiteral("GrayscaleController restores screen_shader via hyprctl eval (%1)").arg(grayscaleError));
+
+            writeTextFile(fakeState, QString());
+            GrayscaleController guardedGrayscale(dataDir);
+            check(guardedGrayscale.set(true, &grayscaleError) && guardedGrayscale.isActive(),
+                  QStringLiteral("GrayscaleController activates for the user-shader restore check (%1)").arg(grayscaleError));
+            writeTextFile(fakeState, QStringLiteral("/tmp/user-after-grayscale.glsl"));
+            check(guardedGrayscale.set(false, &grayscaleError) && !guardedGrayscale.isActive()
+                      && hyprland::currentShader(wasSet, current) && wasSet
+                      && current == QLatin1String("/tmp/user-after-grayscale.glsl")
+                      && !QFileInfo::exists(savedState),
+                  QStringLiteral("GrayscaleController leaves a user shader substituted while active untouched (%1)").arg(grayscaleError));
+
+            // Repeated tick() calls with unchanged state must not re-run hyprctl.
+            qunsetenv("WAYLAND_DISPLAY");
+            qunsetenv("XDG_SESSION_TYPE");
+            qunsetenv("DISPLAY");
+            setTestDirs(temp.path(), QStringLiteral("controller-cache"));
+            const QString hyprLog = QDir(temp.path()).filePath(QStringLiteral("hypr-cache-calls.log"));
+            writeTextFile(hyprLog, QString());
+            qputenv("FAKE_HYPR_LOG", hyprLog.toUtf8());
+            {
+                AppController cachedController(false);
+                cachedController.start();
+                const FilterPreset *evening = findPresetByName(QStringLiteral("Evening"));
+                FilterState onState = evening ? evening->state : FilterState{};
+                onState.enabled = true;
+                onState.presetName = QStringLiteral("Evening");
+                cachedController.setState(onState);
+                cachedController.tick();
+                const QString afterApply = readTextFile(hyprLog);
+                cachedController.tick();
+                cachedController.tick();
+                const QString afterTicks = readTextFile(hyprLog);
+                check(!afterApply.isEmpty() && afterTicks == afterApply,
+                      QStringLiteral("repeated tick() calls do not re-run hyprctl for an unchanged Hyprland shader"));
+                cachedController.shutdown();
+            }
+            qunsetenv("FAKE_HYPR_LOG");
+
+            // Without Wayland gamma control (or with no Wayland server), the
+            // Hyprland shader backend must still be reachable as a fallback.
+            qputenv("XDG_SESSION_TYPE", QByteArray("wayland"));
+            qputenv("WAYLAND_DISPLAY", QByteArray("/tmp/lumen-selftest-missing-wayland"));
+            qunsetenv("DISPLAY");
+            QString selectionDiagnostic;
+            auto selectedBackend = createDisplayBackend(&selectionDiagnostic);
+            check(selectedBackend && selectedBackend->id() == QLatin1String("hyprland-shader"),
+                  QStringLiteral("createDisplayBackend selects the Hyprland shader fallback when Wayland gamma is unavailable (%1)")
+                      .arg(selectionDiagnostic));
         }
 
         qputenv("PATH", oldPath);
@@ -785,6 +914,14 @@ esac
         else qputenv("FAKE_HYPR_MODE", oldMode);
         if (hadSignature) qputenv("HYPRLAND_INSTANCE_SIGNATURE", oldSignature);
         else qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        if (hadWayland) qputenv("WAYLAND_DISPLAY", oldWayland);
+        else qunsetenv("WAYLAND_DISPLAY");
+        if (hadSessionType) qputenv("XDG_SESSION_TYPE", oldSessionType);
+        else qunsetenv("XDG_SESSION_TYPE");
+        if (hadDisplay) qputenv("DISPLAY", oldDisplay);
+        else qunsetenv("DISPLAY");
+        if (hadLog) qputenv("FAKE_HYPR_LOG", oldLog);
+        else qunsetenv("FAKE_HYPR_LOG");
     }
 
     // MARK: UI (real widget hierarchy, Omarchy theme, action path, accessibility, render)

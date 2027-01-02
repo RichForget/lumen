@@ -10,6 +10,9 @@
 
 namespace lumen {
 
+// Properties sent to the GlobalShortcuts portal for the toggle shortcut.
+QVariantMap portalToggleShortcutProperties();
+
 // Global Control+Shift+E toggle. On Wayland this uses the XDG Desktop Portal
 // GlobalShortcuts interface; on X11 it grabs the key through Xlib. The class
 // reports registration failures instead of throwing, because headless sessions

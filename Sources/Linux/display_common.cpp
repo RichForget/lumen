@@ -97,6 +97,15 @@ std::unique_ptr<DisplayBackend> createDisplayBackend(QString *diagnostic)
 #endif
     }
 
+    // Hyprland can lack zwlr_gamma_control_manager_v1 (or report no outputs
+    // during early login) while still accepting decoration:screen_shader, so
+    // choose that backend directly rather than falling through to Null/X11.
+    if (hyprland::sessionAvailable()) {
+        auto shaderFallback = std::make_unique<HyprlandShaderBackend>();
+        if (shaderFallback->isAvailable()) return shaderFallback;
+        notes << QStringLiteral("Hyprland screen_shader fallback: %1").arg(shaderFallback->description());
+    }
+
     if (!qEnvironmentVariableIsEmpty("DISPLAY")) {
 #ifdef LUMEN_HAVE_X11
         auto x11 = std::make_unique<X11GammaBackend>();

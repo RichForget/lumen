@@ -343,8 +343,19 @@ SolarTimes solarTimes(double latitude, double longitude, const QDate &date, cons
         const double T = H / 15.0 + RA - 0.06571 * t - 6.622;
         double UT = std::fmod(T - lngHour, 24.0);
         if (UT < 0.0) UT += 24.0;
-        const QDateTime utc(date, QTime(0, 0), QTimeZone::utc());
-        return utc.addSecs(static_cast<qint64>(std::llround(UT * 3600.0))).toTimeZone(zone);
+        const qint64 seconds = static_cast<qint64>(std::llround(UT * 3600.0));
+        // NOAA returns the event's UTC time of day modulo 24. Attach it to
+        // the UTC date that converts back to the requested local date; a
+        // western evening (e.g. New York sunset) or an eastern morning (e.g.
+        // Tokyo sunrise) crosses midnight UTC and would otherwise land a day
+        // early or late, breaking the sunset-to-sunrise schedule.
+        for (int dayOffset = -2; dayOffset <= 2; ++dayOffset) {
+            const QDateTime candidate = QDateTime(date.addDays(dayOffset), QTime(0, 0), QTimeZone::utc())
+                                            .addSecs(seconds)
+                                            .toTimeZone(zone);
+            if (candidate.isValid() && candidate.date() == date) return candidate;
+        }
+        return QDateTime(date, QTime(0, 0), QTimeZone::utc()).addSecs(seconds).toTimeZone(zone);
     };
     return {calc(true), calc(false)};
 }

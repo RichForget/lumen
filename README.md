@@ -34,10 +34,10 @@ Lumen is a native Qt 6 application (tray icon + popover), with no Swift or Xcode
 Download `Lumen-linux-<arch>.tar.gz` from the [latest release](https://github.com/RichForget/lumen/releases/latest) and extract it:
 
 ```sh
-sudo tar -C / -xzf Lumen-linux-$(uname -m).tar.gz
+sudo tar -C / --no-same-owner --no-overwrite-dir -xzf Lumen-linux-$(uname -m).tar.gz
 ```
 
-This installs `/usr/bin/Lumen`, the desktop entry, the `lumen` icon, AppStream metadata, and docs. Launch **Lumen** from your app launcher, or run `Lumen`.
+Archive entries are owned by `root:root` and install under `/usr/local` (`/usr/local/bin/Lumen`, the desktop entry, the `lumen` icon, AppStream metadata, and docs), leaving distro-managed `/usr` untouched. Launch **Lumen** from your app launcher, or run `Lumen`.
 
 For a per-user install without root:
 
@@ -107,7 +107,7 @@ Settings and crash-recovery data use XDG directories:
 | `$XDG_DATA_HOME/Lumen/shaders/lumen-grayscale.glsl` | shader written by the E-Paper grayscale controller on Hyprland with native gamma |
 | `$XDG_DATA_HOME/Lumen/shaders/lumen-filter-<hash>.glsl` | generated LUT shader for the Hyprland `decoration:screen_shader` filter fallback |
 | `$XDG_DATA_HOME/Lumen/theme-icons/` | generated checkbox check marks (one per accent/foreground pair) |
-| `$XDG_RUNTIME_DIR/lumen/lumen.sock`, `lumen.lock` | single-instance control socket and lock |
+| `$XDG_RUNTIME_DIR/Lumen/lumen.sock`, `lumen.lock` | single-instance control socket and lock |
 
 `LUMEN_CONFIG_DIR`, `LUMEN_DATA_DIR`, and `LUMEN_RUNTIME_DIR` override these directories.
 
@@ -153,13 +153,13 @@ Then reload udev rules, replug or reboot, and add your user to the `video` group
 - all 12 preset tables: finite, in `0...1`, pairwise distinct, reference white points
 - filter-state formatting, JSON round-trip, and wrong-typed/corrupt field handling
 - 256→1024 ramp resampling and endpoints
-- NOAA sunset/sunrise plausibility and polar-day handling
+- NOAA sunset/sunrise plausibility (Greenwich, New York summer, Tokyo across UTC midnight) and polar-day handling
 - crash-store validation (malformed JSON, wrong lengths, out-of-range/fractional entries)
 - keyboard dimmer against a fake sysfs tree, including crash recovery
-- schedule boundaries, manual override, pause expiry, toggle semantics, and break-reminder timing
+- schedule boundaries, sunset-mode boundaries, manual/preset override, pause expiry, toggle semantics, and break-reminder timing
 - settings persistence across controller instances
 - Omarchy theme parsing (`colors.toml` quoted/bare/comments, `shell.toml` menu/control tokens, aliases, light/dark mode), alpha/border-width resolution, palette/stylesheet substitution, live file-watch reload, font/spacing scaling, and Hyprland rounding via `hyprctl` plus the `configreloaded` event socket
-- Hyprland screen-shader plumbing with a fake `hyprctl`: Lua `eval` (0.57+), legacy `keyword` fallback, failure reporting, LUT/grayscale shader generation, previous-shader preservation, restore, and crash recovery
+- Hyprland screen-shader plumbing with a fake `hyprctl`: Lua `eval` (0.57+), legacy `keyword` fallback, failure reporting, LUT/grayscale shader generation, previous-shader preservation, user-switch restore guard, crash recovery, and direct fallback selection when Wayland gamma is unavailable
 - popover control counts, layout height, 420×600 size, 30-control Tab loop, accessibility role/value interface, non-blank PNG render (unique temp filename), and real button/slider/toggle/schedule action paths
 
 Live display apply/restore is opt-in because a running desktop may have another gamma client active:

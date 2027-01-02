@@ -70,6 +70,14 @@ int grabErrorHandler(Display *, XErrorEvent *event)
 
 } // namespace
 
+QVariantMap portalToggleShortcutProperties()
+{
+    return QVariantMap{
+        {QStringLiteral("description"), QStringLiteral("Toggle the Lumen display filter")},
+        {QStringLiteral("preferred_trigger"), QStringLiteral("CTRL+SHIFT+e")},
+    };
+}
+
 #ifdef LUMEN_HAVE_X11
 struct GlobalHotkey::X11State {
     Display *display = nullptr;
@@ -206,7 +214,7 @@ void GlobalHotkey::bindPortalShortcuts()
 
     PortalShortcut shortcut;
     shortcut.id = QStringLiteral("toggle");
-    shortcut.properties.insert(QStringLiteral("description"), QStringLiteral("Toggle the Lumen display filter"));
+    shortcut.properties = portalToggleShortcutProperties();
     PortalShortcutList shortcuts;
     shortcuts.append(shortcut);
     QVariantMap options;

@@ -7,6 +7,8 @@
 #include "display_hyprland.h"
 #include "protocol/wlr-gamma-control-client-protocol.h"
 
+#include <QObject>
+#include <QSocketNotifier>
 #include <QStringList>
 
 #include <wayland-client.h>
@@ -20,6 +22,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -36,6 +39,7 @@ struct Output {
     zwlr_gamma_control_v1 *control = nullptr;
     uint32_t gammaSize = 0;
     bool failed = false;
+    quint64 *revision = nullptr;
 };
 
 int createAnonymousFd()
@@ -58,6 +62,8 @@ struct WaylandGammaBackend::Impl {
     wl_registry *registry = nullptr;
     zwlr_gamma_control_manager_v1 *manager = nullptr;
     std::map<uint32_t, std::unique_ptr<Output>> outputs;
+    std::unique_ptr<QSocketNotifier> notifier;
+    quint64 revision = 0;
     bool attempted = false;
     bool ready = false;
     bool applied = false;
@@ -68,6 +74,9 @@ struct WaylandGammaBackend::Impl {
     bool init();
     void cleanup();
     void destroyControl(Output &output);
+    void onReadable();
+    bool failConnection(QString *error, const QString &message);
+    bool readAvailable(QString *error);
 
     QString description() const
     {
@@ -85,6 +94,7 @@ struct WaylandGammaBackend::Impl {
     {
         ready = false;
         errorMessage = message;
+        if (notifier) notifier->setEnabled(false);
     }
 
     bool flushRoundtrip(QString *error)
@@ -152,7 +162,9 @@ void gammaSize(void *data, zwlr_gamma_control_v1 *, uint32_t size)
 
 void gammaFailed(void *data, zwlr_gamma_control_v1 *)
 {
-    static_cast<Output *>(data)->failed = true;
+    Output *output = static_cast<Output *>(data);
+    output->failed = true;
+    if (output->revision) ++*output->revision;
 }
 
 const zwlr_gamma_control_v1_listener kGammaListener{
@@ -168,10 +180,12 @@ void registryGlobal(void *data, wl_registry *registry, uint32_t name, const char
         output->globalName = name;
         output->version = std::min(version, 4u);
         output->name = QStringLiteral("output-%1").arg(name);
+        output->revision = &impl->revision;
         output->output = static_cast<wl_output *>(
             wl_registry_bind(registry, name, &wl_output_interface, output->version));
         if (!output->output) return;
         wl_output_add_listener(output->output, &kOutputListener, output.get());
+        ++impl->revision;
         impl->outputs.emplace(name, std::move(output));
     } else if (std::strcmp(interface, zwlr_gamma_control_manager_v1_interface.name) == 0 && !impl->manager) {
         impl->manager = static_cast<zwlr_gamma_control_manager_v1 *>(
@@ -184,6 +198,7 @@ void registryGlobalRemove(void *data, wl_registry *, uint32_t name)
     auto *impl = static_cast<WaylandGammaBackend::Impl *>(data);
     auto it = impl->outputs.find(name);
     if (it == impl->outputs.end()) return;
+    ++impl->revision;
     Output &output = *it->second;
     if (output.control) {
         zwlr_gamma_control_v1_destroy(output.control);
@@ -217,6 +232,75 @@ void WaylandGammaBackend::Impl::destroyControl(Output &output)
     output.failed = false;
 }
 
+void WaylandGammaBackend::Impl::onReadable()
+{
+    QString error;
+    readAvailable(&error);
+}
+
+bool WaylandGammaBackend::Impl::failConnection(QString *error, const QString &message)
+{
+    if (ready) ++revision;
+    fail(message);
+    if (error) *error = message;
+    return false;
+}
+
+bool WaylandGammaBackend::Impl::readAvailable(QString *error)
+{
+    if (!display) {
+        const QString message = QStringLiteral("Wayland display is not connected");
+        if (error) *error = message;
+        return false;
+    }
+    if (wl_display_dispatch_pending(display) < 0) {
+        return failConnection(error, QStringLiteral("Wayland event dispatch failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    if (wl_display_flush(display) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        return failConnection(error, QStringLiteral("Wayland flush failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    pollfd descriptor{wl_display_get_fd(display), POLLIN, 0};
+    const int pollResult = ::poll(&descriptor, 1, 0);
+    if (pollResult < 0) {
+        if (errno == EINTR) return true;
+        return failConnection(error, QStringLiteral("Wayland poll failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    if (pollResult == 0) return true;
+    if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        return failConnection(error, QStringLiteral("Wayland connection closed"));
+    }
+    if (!(descriptor.revents & POLLIN)) return true;
+    while (wl_display_prepare_read(display) != 0) {
+        if (wl_display_dispatch_pending(display) < 0) {
+            return failConnection(error, QStringLiteral("Wayland event dispatch failed: %1")
+                                             .arg(QString::fromLocal8Bit(std::strerror(errno))));
+        }
+    }
+    if (wl_display_flush(display) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        wl_display_cancel_read(display);
+        return failConnection(error, QStringLiteral("Wayland flush failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    if (wl_display_read_events(display) < 0) {
+        return failConnection(error, QStringLiteral("Wayland read failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    if (wl_display_dispatch_pending(display) < 0) {
+        return failConnection(error, QStringLiteral("Wayland event dispatch failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    // Event handlers (for example registryGlobal binding a new wl_output)
+    // queue requests; flush them so the compositor sends the follow-up events.
+    if (wl_display_flush(display) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        return failConnection(error, QStringLiteral("Wayland flush failed: %1")
+                                         .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    return true;
+}
+
 bool WaylandGammaBackend::Impl::init()
 {
     attempted = true;
@@ -228,6 +312,8 @@ bool WaylandGammaBackend::Impl::init()
         errorMessage = QStringLiteral("cannot connect to the Wayland display (%1)").arg(QString::fromLocal8Bit(std::strerror(errno)));
         return false;
     }
+    notifier = std::make_unique<QSocketNotifier>(wl_display_get_fd(display), QSocketNotifier::Read);
+    QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [this] { onReadable(); });
     registry = wl_display_get_registry(display);
     if (!registry) {
         cleanup();
@@ -264,6 +350,7 @@ bool WaylandGammaBackend::Impl::init()
 
 void WaylandGammaBackend::Impl::cleanup()
 {
+    notifier.reset();
     for (auto &entry : outputs) {
         Output &output = *entry.second;
         if (output.control) zwlr_gamma_control_v1_destroy(output.control);
@@ -299,6 +386,14 @@ bool WaylandGammaBackend::Impl::ensureControls(QString *error)
 {
     if (!ensureInitialized()) {
         if (error) *error = description();
+        return false;
+    }
+    if (!readAvailable(error)) {
+        if (error && error->isEmpty()) *error = description();
+        return false;
+    }
+    if (outputs.empty()) {
+        if (error) *error = QStringLiteral("compositor reports no outputs");
         return false;
     }
     // A control object that received "failed" is dead. Destroy it and request a
@@ -543,12 +638,16 @@ bool WaylandGammaBackend::restore(QString *error)
     return d->restoreInternal(error);
 }
 
+quint64 WaylandGammaBackend::configurationRevision() const
+{
+    return d->revision;
+}
+
 void WaylandGammaBackend::flushEvents()
 {
     if (!d->display || !d->ready) return;
-    if (wl_display_roundtrip(d->display) < 0) {
-        d->fail(QStringLiteral("Wayland connection lost"));
-    }
+    QString error;
+    d->readAvailable(&error);
 }
 
 } // namespace lumen

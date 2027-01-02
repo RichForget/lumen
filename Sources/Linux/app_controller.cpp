@@ -16,7 +16,12 @@ namespace lumen {
 
 namespace {
 constexpr int kTimerIntervalMs = 30000;
+
+bool sameTable(const TransferTable &a, const TransferTable &b)
+{
+    return a.red == b.red && a.green == b.green && a.blue == b.blue;
 }
+} // namespace
 
 AppController::AppController(bool testMode, QObject *parent)
     : QObject(parent)
@@ -161,12 +166,21 @@ void AppController::applyPreset(const QString &name)
     FilterState next = preset->state;
     next.enabled = true;
     next.presetName = name;
+    // Applying a preset must be visible immediately even when the schedule is
+    // currently holding the filter off; in that case override until the next
+    // schedule boundary. When the schedule is already on, follow it normally.
+    if (m_scheduleEnabled) {
+        if (shouldBeOn()) m_overrideUntil.reset();
+        else m_overrideUntil = nextScheduleBoundary();
+    } else {
+        m_overrideUntil.reset();
+    }
     setState(next);
 }
 
 QDateTime AppController::nowLocal() const
 {
-    return m_clock().toLocalTime();
+    return m_clock();
 }
 
 QDateTime AppController::nowUtc() const
@@ -204,6 +218,17 @@ QDateTime AppController::nextScheduleBoundary() const
     const QDate today = local.date();
     const QTimeZone zone = local.timeZone();
     QList<QDateTime> candidates;
+    if (m_scheduleMode == QLatin1String("sunset")) {
+        if (!m_hasLocation) return local.addDays(1).toUTC();
+        for (int dayOffset : {0, 1, 2}) {
+            const SolarTimes times = solarTimes(m_latitude, m_longitude, today.addDays(dayOffset), zone);
+            if (times.sunset && *times.sunset > local) candidates.append(*times.sunset);
+            if (times.sunrise && *times.sunrise > local) candidates.append(*times.sunrise);
+        }
+        std::sort(candidates.begin(), candidates.end());
+        if (!candidates.isEmpty()) return candidates.constFirst().toUTC();
+        return local.addDays(1).toUTC();
+    }
     for (int dayOffset : {0, 1}) {
         const QDate date = today.addDays(dayOffset);
         for (int minutes : {m_scheduleStartMinutes, m_scheduleEndMinutes}) {
@@ -352,40 +377,67 @@ void AppController::applyState()
 
     QString displayError;
     if (m_display) {
-        QString operationError;
-        bool ok = true;
-        if (on) {
-            ok = m_display->apply(buildTransferTable(m_state), &operationError, m_state.isGrayscale);
-            if (!ok && !m_fallbackTried) {
-                m_fallbackTried = true;
-                QString fallbackReason;
-                auto fallback = m_display->fallbackBackend(&fallbackReason);
-                if (fallback) {
-                    // Release a shader the standalone grayscale controller may
-                    // hold before the combined LUT shader takes over the slot.
-                    if (m_grayscale && m_grayscale->isActive()) m_grayscale->set(false, nullptr);
-                    m_display = std::move(fallback);
-                    QString recoveryError;
-                    if (!m_display->recoverOriginals(&recoveryError) && !recoveryError.isEmpty()) {
-                        qWarning("Lumen: %s", qPrintable(recoveryError));
-                    }
-                    operationError.clear();
-                    ok = m_display->apply(buildTransferTable(m_state), &operationError, m_state.isGrayscale);
-                } else if (!fallbackReason.isEmpty()) {
-                    operationError += QStringLiteral(" (fallback unavailable: %1)").arg(fallbackReason);
-                }
-            }
-        } else {
-            ok = m_display->restore(&operationError);
+        const TransferTable table = buildTransferTable(m_state);
+        bool displayUnchanged = m_displayCacheValid
+            && on == m_displayCacheOn
+            && m_display->id() == m_displayCacheBackend
+            && m_display->isAvailable();
+        if (displayUnchanged && on) {
+            displayUnchanged = m_displayCacheGrayscale == m_state.isGrayscale
+                && m_displayCacheRevision == m_display->configurationRevision()
+                && sameTable(m_displayCacheTable, table);
         }
-        if (!ok) displayError = operationError;
-        else if (!m_display->isAvailable()) displayError = m_display->description();
-        if (!ok && displayError.isEmpty()) displayError = QStringLiteral("the display filter could not be updated");
+        if (!displayUnchanged) {
+            QString operationError;
+            bool ok = true;
+            if (on) {
+                ok = m_display->apply(table, &operationError, m_state.isGrayscale);
+                if (!ok && !m_fallbackTried) {
+                    m_fallbackTried = true;
+                    QString fallbackReason;
+                    auto fallback = m_display->fallbackBackend(&fallbackReason);
+                    if (fallback) {
+                        // Release a shader the standalone grayscale controller may
+                        // hold before the combined LUT shader takes over the slot.
+                        if (m_grayscale && m_grayscale->isActive()) m_grayscale->set(false, nullptr);
+                        m_display = std::move(fallback);
+                        QString recoveryError;
+                        if (!m_display->recoverOriginals(&recoveryError) && !recoveryError.isEmpty()) {
+                            qWarning("Lumen: %s", qPrintable(recoveryError));
+                        }
+                        operationError.clear();
+                        ok = m_display->apply(table, &operationError, m_state.isGrayscale);
+                    } else if (!fallbackReason.isEmpty()) {
+                        operationError += QStringLiteral(" (fallback unavailable: %1)").arg(fallbackReason);
+                    }
+                }
+            } else {
+                ok = m_display->restore(&operationError);
+            }
+            if (!ok) displayError = operationError;
+            else if (!m_display->isAvailable()) displayError = m_display->description();
+            if (!ok && displayError.isEmpty()) {
+                displayError = QStringLiteral("the display filter could not be updated");
+            }
+            if (ok && m_display->isAvailable()) {
+                m_displayCacheValid = true;
+                m_displayCacheOn = on;
+                m_displayCacheBackend = m_display->id();
+                m_displayCacheRevision = m_display->configurationRevision();
+                m_displayCacheGrayscale = m_state.isGrayscale;
+                m_displayCacheTable = table;
+            }
+        }
     }
 
     if (m_keyboard) {
-        if (on && m_state.dimming < 0.98) m_keyboard->dim(1.0 - m_state.dimming);
-        else m_keyboard->restore();
+        const double target = (on && m_state.dimming < 0.98) ? (1.0 - m_state.dimming) : 0.0;
+        if (!m_keyboardCacheValid || target != m_keyboardCacheTarget) {
+            if (target > 0.0) m_keyboard->dim(target);
+            else m_keyboard->restore();
+            m_keyboardCacheValid = true;
+            m_keyboardCacheTarget = target;
+        }
     }
 
     updateGrayscale(on);

@@ -299,6 +299,22 @@ bool HyprlandShaderBackend::restore(QString *error)
         if (error) *error = description();
         return false;
     }
+    bool wasSet = false;
+    QString current;
+    QString readError;
+    if (!hyprland::currentShader(wasSet, current, &readError)) {
+        if (error) *error = QStringLiteral("could not query decoration:screen_shader before restore: %1").arg(readError);
+        return false;
+    }
+    // The user may have switched to another shader (or cleared it) while
+    // Lumen was running. Never overwrite their choice with our saved path.
+    if (!wasSet || !isOwnShader(current)) {
+        QFile::remove(m_statePath);
+        cleanupFilterShaders();
+        m_activeShaderPath.clear();
+        m_applied = false;
+        return true;
+    }
     if (!hyprland::setShader(original, &setError)) {
         if (error) *error = QStringLiteral("could not restore the previous Hyprland screen shader: %1").arg(setError);
         return false;

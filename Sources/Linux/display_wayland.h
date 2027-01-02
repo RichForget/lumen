@@ -26,6 +26,7 @@ public:
     bool apply(const TransferTable &table, QString *error = nullptr, bool grayscale = false) override;
     bool restore(QString *error = nullptr) override;
     void flushEvents() override;
+    quint64 configurationRevision() const override;
     std::unique_ptr<DisplayBackend> fallbackBackend(QString *reason = nullptr) override;
 
     // Requests a gamma control for each output and waits for the compositor's

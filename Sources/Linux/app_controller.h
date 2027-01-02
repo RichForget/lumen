@@ -103,6 +103,18 @@ private:
     bool m_shutdownDone = false;
     bool m_fallbackTried = false;
 
+    // Last hardware state successfully applied. tick() consults these so an
+    // unchanged filter does not re-run hyprctl, memfd gamma writes, or sysfs
+    // keyboard writes every 30 seconds.
+    bool m_displayCacheValid = false;
+    bool m_displayCacheOn = false;
+    bool m_displayCacheGrayscale = false;
+    QString m_displayCacheBackend;
+    quint64 m_displayCacheRevision = 0;
+    TransferTable m_displayCacheTable;
+    bool m_keyboardCacheValid = false;
+    double m_keyboardCacheTarget = -1.0;
+
     FilterState m_state;
     std::optional<QDateTime> m_pausedUntil;
     std::optional<QDateTime> m_overrideUntil;
